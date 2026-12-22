@@ -1,0 +1,52 @@
+name: Build Android Oreo Ultimate ISO
+on:
+  push:
+    branches: [main, master]
+  workflow_dispatch:
+permissions:
+  contents: read
+jobs:
+  iso:
+    runs-on: ubuntu-22.04
+    timeout-minutes: 90
+    steps:
+      - uses: actions/checkout@v4
+      - uses: actions/setup-java@v4
+        with: { distribution: temurin, java-version: '17' }
+      - uses: android-actions/setup-android@v3
+      - uses: gradle/actions/setup-gradle@v4
+        with: { gradle-version: '8.7' }
+      - name: Dependências
+        run: |
+          sudo apt-get update
+          sudo apt-get install -y xorriso squashfs-tools e2fsprogs attr fonts-dejavu-core python3-pil
+          sdkmanager "platforms;android-35" "build-tools;34.0.0"
+      - name: Compilar launcher
+        run: gradle -p oreo-launcher --no-daemon assembleDebug
+      - name: Gerar bootanimation
+        run: /usr/bin/python3 bootanimation/generate.py bootanimation.zip
+      - name: Baixar ISO base (SHA-1 verificado)
+        run: bash scripts/download-iso.sh base.iso
+      - name: Montar a ISO Ultimate
+        run: |
+          sudo bash system-integration/remaster-iso.sh base.iso \
+            oreo-launcher/app/build/outputs/apk/debug/app-debug.apk \
+            bootanimation.zip oreo-ultimate-x86_64.iso
+          sha256sum oreo-ultimate-x86_64.iso > oreo-ultimate-x86_64.iso.sha256
+      - uses: actions/upload-artifact@v4
+        with:
+          name: oreo-ultimate-iso
+          path: |
+            oreo-ultimate-x86_64.iso
+            oreo-ultimate-x86_64.iso.sha256
+          compression-level: 0
+          if-no-files-found: error
+      - name: Captura de boot no QEMU
+        run: |
+          sudo apt-get install -y qemu-system-x86
+          sudo chmod 666 /dev/kvm || true
+          /usr/bin/python3 scripts/boot-screenshot.py oreo-ultimate-x86_64.iso
+      - uses: actions/upload-artifact@v4
+        with:
+          name: captura-de-boot
+          path: boot.png
